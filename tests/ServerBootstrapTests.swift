@@ -37,6 +37,7 @@ enum ServerBootstrapTests {
         let failed = SovaGridFirstInstall.parseStatus(Array("SG_INSTALL_JOB_V1:failed:RUN:RESULT\n".utf8), exitStatus: 0)
         precondition(failed.state == .failed && failed.reason == "RESULT")
         precondition(SovaGridFirstInstall.parseStatus(Array("SG_INSTALL_JOB_V1:done:DONE:NONE\n".utf8), exitStatus: 0).state == .done)
+        precondition(SovaGridFirstInstall.parseStatus(Array("SG_INSTALL_JOB_V1:failed:START:UBUNTU\n".utf8), exitStatus: 0).reason == "UBUNTU")
         for invalid in ["SG_INSTALL_JOB_V1:none", "SG_INSTALL_JOB_V1:running:EVIL:NONE\n", "SG_INSTALL_JOB_V1:done:DONE:NONE\nmore",
                         "SG_INSTALL_JOB_V1:failed:RUN:secret\n", "SG_INSTALL_JOB_V1:none\r\n"] {
             precondition(SovaGridFirstInstall.parseStatus(Array(invalid.utf8), exitStatus: 0).state == .unknown)

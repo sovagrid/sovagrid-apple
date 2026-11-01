@@ -269,7 +269,17 @@ enum ServerDeploymentProbe {
 
     private static let script = """
         set -u
-        if [ ! -r /etc/os-release ] || ! grep -Eq '^ID="?ubuntu"?$' /etc/os-release; then printf 'SG_STATUS_V1:unsupported\\n'; exit 0; fi
+        SOVAGRID_MIN_PYTHON='3.10'
+        SOVAGRID_MIN_SYSTEMD='247'
+        [ "$(uname -s 2>/dev/null)" = Linux ] || { printf 'SG_STATUS_V1:unsupported\\n'; exit 0; }
+        [ -x /usr/bin/python3 ] && /usr/bin/python3 -B -I -c 'import sys; raise SystemExit(sys.version_info[:2] < tuple(map(int, sys.argv[1].split("."))))' "$SOVAGRID_MIN_PYTHON" >/dev/null 2>&1 || { printf 'SG_STATUS_V1:unsupported\\n'; exit 0; }
+        [ -d /run/systemd/system ] || { printf 'SG_STATUS_V1:unsupported\\n'; exit 0; }
+        systemd_details=$(systemctl show --property=Version --value 2>/dev/null) || { printf 'SG_STATUS_V1:unsupported\\n'; exit 0; }
+        systemd_version=${systemd_details%%[!0-9]*}
+        case "$systemd_version" in ''|*[!0-9]*) printf 'SG_STATUS_V1:unsupported\\n'; exit 0 ;; esac
+        [ ${#systemd_version} -le 4 ] && [ "$systemd_version" -ge "$SOVAGRID_MIN_SYSTEMD" ] || { printf 'SG_STATUS_V1:unsupported\\n'; exit 0; }
+        systemd_state=$(systemctl is-system-running 2>/dev/null || true)
+        case "$systemd_state" in running|degraded) ;; *) printf 'SG_STATUS_V1:unsupported\\n'; exit 0 ;; esac
         for p in /opt/sovagrid-src /opt/sovagrid-agent /opt/sovagrid-vpn /opt/sovagrid-agent-installer /etc/sovagrid /etc/sovagrid-hub /etc/sovagrid-agent-tunnel /etc/sovagrid-agent-tunnel-public /var/lib/sovagrid /var/lib/sovagrid-agent /var/lib/sovagrid-agent-enrollment /var/lib/sovagrid-hub-tunnels /var/lib/sovagrid-first-install; do
           if [ -L "$p" ]; then printf 'SG_STATUS_V1:conflict\\n'; exit 0; fi
         done

@@ -87,7 +87,7 @@ struct PanelView: View {
         switch state {
         case .missing:
             if tunnel.canInstallHub {
-                return "Установить SovaGrid \(SovaGridFirstInstall.version) на выбранный Ubuntu-сервер? Сервер загрузит официальный пакет, сверит SHA-256 и повторно проверит, что SovaGrid ещё не установлен. Затем настроит Docker, локальные Hub и Agent, терминал, файлы, мониторинг контейнеров и управление WireGuard. VPN-интерфейс включается отдельно в панели. После проверки панель откроется здесь."
+                return "Установить SovaGrid \(SovaGridFirstInstall.version) на выбранный Linux-сервер? Сервер загрузит официальный пакет, сверит SHA-256 и повторно проверит, что SovaGrid ещё не установлен. Затем настроит Docker, локальные Hub и Agent, терминал, файлы, мониторинг контейнеров и управление WireGuard. VPN-интерфейс включается отдельно в панели. После проверки панель откроется здесь."
             }
             return "Для первой установки нужны root или права sudo без запроса пароля. Пароль SSH не заменяет разрешение sudo. На компьютере также можно использовать SovaGrid Starter."
         case .agentOnly:
@@ -95,7 +95,7 @@ struct PanelView: View {
         case .conflict:
             return "На сервере заняты файлы или службы SovaGrid, но управляемый Hub не подтверждён. Проверьте состояние в SovaGrid Connect."
         case .unsupported:
-            return "Серверная часть сейчас поддерживается на Ubuntu. SSH-терминал и файлы доступны независимо от Hub."
+            return "Серверной части нужны Linux, Python 3.10+ и работающий systemd 247+. SSH-терминал и файлы доступны независимо от Hub."
         default:
             return "Состояние сервера не подтверждено."
         }

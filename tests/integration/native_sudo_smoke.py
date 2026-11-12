@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Jigokuraku01
-# Additional author attribution terms: see ATTRIBUTION.md.
 """Verify exact client commands using real sudo in one disposable Ubuntu container.
 
 The target is a CLI argument, never embedded in source/report. Docker is pinned to

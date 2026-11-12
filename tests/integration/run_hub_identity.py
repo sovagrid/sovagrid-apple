@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # SovaGrid — Copyright (C) 2026 Jigokuraku01
-# Additional attribution terms: see ATTRIBUTION.md.
 """Exercise Hub identity and actual Keychain logout in a clean iPhone Simulator.
 
 Only a local HTTP fixture with synthetic credentials is used. No remote or real

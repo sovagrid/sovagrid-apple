@@ -1,6 +1,5 @@
-/* SPDX-License-Identifier: AGPL-3.0-only
+/* SPDX-License-Identifier: MIT
  * SovaGrid — Copyright (C) 2026 Jigokuraku01
- * Additional attribution terms: see ../../ATTRIBUTION.md.
  * SovaGrid portability glue for pinned OpenSSH bcrypt_pbkdf and Blowfish. */
 #ifndef SOVAGRID_OPENSSH_INCLUDES_H
 #define SOVAGRID_OPENSSH_INCLUDES_H

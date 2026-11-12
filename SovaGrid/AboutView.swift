@@ -1,6 +1,5 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: MIT
 // SovaGrid — Copyright (C) 2026 Jigokuraku01
-// Additional attribution terms: see ATTRIBUTION.md.
 
 import Foundation
 import SwiftUI
@@ -27,8 +26,8 @@ private struct LegalPackage: Identifiable {
 struct AboutView: View {
     private let source = URL(string: "https://github.com/sovagrid/sovagrid-apple")!
     private let productDocuments = [
-        LegalDocument(title: "GNU AGPL v3 — полный текст", path: "LICENSE"),
-        LegalDocument(title: "Дополнительные условия и авторство", path: "ATTRIBUTION.md"),
+        LegalDocument(title: "MIT — полный текст", path: "LICENSE"),
+        LegalDocument(title: "Авторство", path: "ATTRIBUTION.md"),
         LegalDocument(title: "Уведомление об авторстве", path: "NOTICE")
     ]
     private let packages = [
@@ -55,7 +54,7 @@ struct AboutView: View {
             Section("Продукт") {
                 Text("SovaGrid — Copyright (C) 2026 Jigokuraku01")
                 Text("Версия \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")")
-                Text("GNU AGPL v3 (AGPL-3.0-only)")
+                Text("MIT License")
                 Link("Исходный код на GitHub", destination: source)
             }
             Section("Лицензия и авторство") {

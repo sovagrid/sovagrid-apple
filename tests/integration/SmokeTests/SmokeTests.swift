@@ -1,6 +1,5 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: MIT
 // SovaGrid — Copyright (C) 2026 Jigokuraku01
-// Additional attribution terms: see ATTRIBUTION.md.
 
 import XCTest
 
@@ -227,8 +226,8 @@ final class SmokeTests: XCTestCase {
         about.tap()
         XCTAssertTrue(app.staticTexts["SovaGrid — Copyright (C) 2026 Jigokuraku01"]
             .waitForExistence(timeout: 10), app.debugDescription)
-        app.buttons["GNU AGPL v3 — полный текст"].tap()
-        XCTAssertTrue(app.navigationBars["GNU AGPL v3 — полный текст"]
+        app.buttons["MIT — полный текст"].tap()
+        XCTAssertTrue(app.navigationBars["MIT — полный текст"]
             .waitForExistence(timeout: 10), app.debugDescription)
 
         app.buttons["SSH"].tap()

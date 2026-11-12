@@ -134,6 +134,6 @@ SwiftNIO SSH 0.13.0 поддерживает здесь пароль и Ed25519.
 
 ## Лицензия и авторство
 
-SovaGrid — Copyright (C) 2026 Jigokuraku01. Код распространяется по [GNU AGPL v3](LICENSE) с дополнительными условиями сохранения авторства в [ATTRIBUTION.md](ATTRIBUTION.md). Сохраняйте [NOTICE](NOTICE) и сведения об авторе в соответствующем разделе приложения. Исходный код: [sovagrid/sovagrid-apple](https://github.com/sovagrid/sovagrid-apple).
+Copyright (C) 2026 [Jigokuraku01](https://github.com/Jigokuraku01). Оригинальный код SovaGrid распространяется по [MIT](LICENSE). При распространении сохраняйте copyright и текст разрешения MIT в копиях или существенных частях программы. Дополнительных условий об авторской подписи в интерфейсе нет. Сторонние компоненты сохраняют собственные лицензии и уведомления. Исходный код: [sovagrid/sovagrid-apple](https://github.com/sovagrid/sovagrid-apple).
 
-В разделе **Настройки → О программе и лицензии** доступны полные тексты лицензии, условий авторства и лицензий зависимостей без подключения к сети. Поставляемые сторонние тексты не изменяются; версии и ревизии перечислены в [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Проверка ресурсов в исходниках и готовых `.app`: `python3 tests/verify_legal_resources.py /path/to/SovaGrid.app /path/to/SovaGridMac.app`.
+В разделе **Настройки → О программе и лицензии** доступны полные тексты MIT, уведомления об авторстве и лицензий зависимостей без подключения к сети. Поставляемые сторонние тексты не изменяются; версии и ревизии перечислены в [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Проверка ресурсов в исходниках и готовых `.app`: `python3 tests/verify_legal_resources.py /path/to/SovaGrid.app /path/to/SovaGridMac.app`.

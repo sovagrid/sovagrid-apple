@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # SovaGrid — Copyright (C) 2026 Jigokuraku01
-# Additional attribution terms: see ATTRIBUTION.md.
 """Exercise both Panel routes against disposable local SSH and HTTP fixtures.
 
 Requires macOS, Xcode with an iPhone Simulator runtime, and system sshd/ssh-keygen.

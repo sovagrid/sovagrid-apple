@@ -1,6 +1,6 @@
-/* SPDX-License-Identifier: AGPL-3.0-only
+/* SPDX-License-Identifier: MIT
  * SovaGrid — Copyright (C) 2026 Jigokuraku01
- * Additional attribution terms: see ../../ATTRIBUTION.md. */
+ */
 #define __STDC_WANT_LIB_EXT1__ 1
 #include "SovaGridOpenSSHDecrypt.h"
 #include <CommonCrypto/CommonCryptor.h>

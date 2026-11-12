@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # SovaGrid — Copyright (C) 2026 Jigokuraku01
-# Additional attribution terms: see ATTRIBUTION.md.
 """Import an ephemeral key through Files and run harmless commands on a test server.
 
 Requires explicit --server and existing non-interactive root SSH authorization.

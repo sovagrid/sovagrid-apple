@@ -13,6 +13,7 @@ struct SSHRouteConnection {
     let transport: Channel
     let ssh: NIOSSHHandler
     let origin: SocketAddress
+    let peer: SSHJumpHost
 }
 
 enum SSHRouteConnector {
@@ -51,7 +52,7 @@ enum SSHRouteConnector {
                 return root.eventLoop.makeFailedFuture(SSHRouteError.addressUnavailable)
             }
             return root.pipeline.handler(type: NIOSSHHandler.self).flatMap { handler in
-                let connection = SSHRouteConnection(transport: root, ssh: handler, origin: origin)
+                let connection = SSHRouteConnection(transport: root, ssh: handler, origin: origin, peer: entry.peer)
                 return openNext(logins.dropFirst(), from: connection, failure: failure)
             }.flatMapError { error in
                 // Preserve the pin or authentication error before the close event.
@@ -76,9 +77,15 @@ enum SSHRouteConnector {
             guard case .directTCPIP = type else { return loop.makeFailedFuture(SSHRouteError.invalidRoute) }
             return configure(channel, login: next, forwarded: true, failure: failure)
         }
-        return child.futureResult.flatMap { channel in
+        return child.futureResult.flatMapErrorThrowing { error in
+            if let response = error as? NIOSSHError, response.type == .channelSetupRejected {
+                throw SSHRouteError.forwardingRejected(via: connection.peer.address, destination: next.peer.address)
+            }
+            throw error
+        }.flatMap { channel in
             channel.pipeline.handler(type: NIOSSHHandler.self).flatMap { handler in
-                let nested = SSHRouteConnection(transport: channel, ssh: handler, origin: connection.origin)
+                let nested = SSHRouteConnection(transport: channel, ssh: handler, origin: connection.origin,
+                                                peer: next.peer)
                 return openNext(remaining.dropFirst(), from: nested, failure: failure)
             }
         }
@@ -101,13 +108,13 @@ enum SSHRouteConnector {
         switch peer.auth {
         case .password:
             guard let password = KeychainStore.string(for: KeychainStore.passwordAccount(peer.id)) else {
-                throw SSHSessionError.missingSecret
+                throw SSHSessionError.missingSecret(address: peer.address)
             }
             return ClientAuthDelegate(username: peer.username, password: password, privateKey: nil)
         case .ed25519:
             guard let raw = KeychainStore.data(for: KeychainStore.keyAccount(peer.id)),
                   let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: raw) else {
-                throw SSHSessionError.missingSecret
+                throw SSHSessionError.missingSecret(address: peer.address)
             }
             return ClientAuthDelegate(username: peer.username, password: nil,
                                       privateKey: NIOSSHPrivateKey(ed25519Key: key))

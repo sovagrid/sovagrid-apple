@@ -49,12 +49,15 @@ enum SSHRouteError: LocalizedError {
     case invalidRoute
     case addressUnavailable
     case disconnected
+    case forwardingRejected(via: String, destination: String)
 
     var errorDescription: String? {
         switch self {
         case .invalidRoute: return "Проверьте SSH-маршрут. Допускается до 16 переходов."
         case .addressUnavailable: return "Не удалось определить локальный адрес SSH-сеанса."
         case .disconnected: return "Соединение SSH прервано."
+        case .forwardingRejected(let via, let destination):
+            return "\(via) отклонил переход на \(destination). Проверьте адрес, порт и разрешение TCP forwarding на промежуточном сервере."
         }
     }
 }

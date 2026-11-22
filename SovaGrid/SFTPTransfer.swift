@@ -254,6 +254,7 @@ final class SFTPTransfer: ObservableObject {
     private func show(_ error: Error) {
         if let safe = error as? SFTPWireError { errorMessage = safe.localizedDescription }
         else if let safe = error as? SSHSessionError { errorMessage = safe.localizedDescription }
+        else if let safe = error as? SSHRouteError { errorMessage = safe.localizedDescription }
         else { errorMessage = "Не удалось завершить операцию. Проверьте соединение и права доступа." }
         status = "Ошибка"
     }

@@ -405,6 +405,7 @@ private struct SSHAdditionalHopDraft: Identifiable {
 
 private struct SSHAdditionalHopEditor: View {
     @EnvironmentObject private var keys: SSHKeyStore
+    @State private var expanded = true
     @Binding var draft: SSHAdditionalHopDraft
     let number: Int
     let moveUp: (() -> Void)?
@@ -412,7 +413,8 @@ private struct SSHAdditionalHopEditor: View {
     let remove: () -> Void
 
     var body: some View {
-        DisclosureGroup(draft.host.isEmpty ? "Переход \(number)" : "Переход \(number) · \(draft.host)") {
+        DisclosureGroup(draft.host.isEmpty ? "Переход \(number)" : "Переход \(number) · \(draft.host)",
+                        isExpanded: $expanded) {
             TextField("Адрес узла", text: $draft.host).serverTextInput()
             TextField("Порт SSH", text: $draft.port).serverNumberInput()
             TextField("Пользователь SSH", text: $draft.username).serverTextInput()

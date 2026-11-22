@@ -9,21 +9,21 @@ import NIOSSH
 import SwiftUI
 
 enum SSHSessionError: LocalizedError {
-    case missingSecret
+    case missingSecret(address: String)
     case unsupportedAuthentication
     case rejectedShell
     case rejectedHost
-    case changedHost(expected: String, received: String)
+    case changedHost(address: String, expected: String, received: String)
     case invalidHostKey
 
     var errorDescription: String? {
         switch self {
-        case .missingSecret: return "Пароль или приватный ключ не найден в Keychain."
+        case .missingSecret(let address): return "Для \(address) пароль или приватный ключ не найден в Keychain."
         case .unsupportedAuthentication: return "Сервер не поддерживает выбранный способ SSH-входа."
         case .rejectedShell: return "Сервер отклонил запрос PTY или интерактивной оболочки."
         case .rejectedHost: return "Ключ сервера не был принят."
-        case .changedHost(let expected, let received):
-            return "Ключ сервера изменился. Ожидался SHA256:\(expected), получен SHA256:\(received). Подключение заблокировано."
+        case .changedHost(let address, let expected, let received):
+            return "Ключ \(address) изменился. Ожидался SHA256:\(expected), получен SHA256:\(received). Подключение заблокировано."
         case .invalidHostKey: return "Не удалось прочитать ключ SSH-сервера."
         }
     }
@@ -92,7 +92,8 @@ final class HostKeyDelegate: NIOSSHClientServerAuthenticationDelegate, @unchecke
             if known == fingerprint {
                 validationCompletePromise.succeed(())
             } else {
-                validationCompletePromise.fail(SSHSessionError.changedHost(expected: known, received: fingerprint))
+                validationCompletePromise.fail(SSHSessionError.changedHost(
+                    address: address, expected: known, received: fingerprint))
             }
             return
         }

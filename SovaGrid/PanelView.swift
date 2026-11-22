@@ -190,7 +190,7 @@ struct PanelView: View {
                 ForEach(servers.servers) { profile in
                     VStack(alignment: .leading, spacing: 8) {
                         Text(profile.name).font(.headline)
-                        if let jump = profile.jump {
+                        if let jump = profile.intermediates.first {
                             Button { tunnel.start(via: profile, endpoint: .entry) } label: {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Hub на промежуточном узле")

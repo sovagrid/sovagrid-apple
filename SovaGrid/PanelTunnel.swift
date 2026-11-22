@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // SovaGrid — Copyright (C) 2026 Jigokuraku01
 
-import Crypto
 import Foundation
 import NIOCore
 import NIOPosix
@@ -99,16 +98,6 @@ private final class ForwardPipe: ChannelDuplexHandler {
 
     func errorCaught(context: ChannelHandlerContext, error: Error) {
         peer?.context?.close(promise: nil)
-        context.close(promise: nil)
-    }
-}
-
-private final class PanelSSHErrorHandler: ChannelInboundHandler {
-    typealias InboundIn = Any
-    private let failure: (Error) -> Void
-    init(failure: @escaping (Error) -> Void) { self.failure = failure }
-    func errorCaught(context: ChannelHandlerContext, error: Error) {
-        failure(error)
         context.close(promise: nil)
     }
 }
@@ -376,7 +365,6 @@ final class PanelTunnel: ObservableObject {
 
     private var group: MultiThreadedEventLoopGroup?
     private var parent: Channel?
-    private var nestedTransport: Channel?
     private var destinationSSH: NIOSSHHandler?
     private var destinationTransport: Channel?
     private var destinationAddress: String?
@@ -437,21 +425,6 @@ final class PanelTunnel: ObservableObject {
             self.fail(PanelTunnelError.connectionTimedOut, for: connectionID)
         }
 
-        let entryID = profile.jump?.id ?? profile.id
-        let entryHost = profile.jump?.host ?? profile.host
-        let entryPort = profile.jump?.port ?? profile.port
-        let entryUsername = profile.jump?.username ?? profile.username
-        let entryAuthKind = profile.jump?.auth ?? profile.auth
-        let entryCredentials: ClientAuthDelegate
-        let targetCredentials: ClientAuthDelegate?
-        do {
-            entryCredentials = try makeAuth(id: entryID, username: entryUsername, kind: entryAuthKind)
-            targetCredentials = endpoint.usesNestedSSH(for: profile)
-                ? try makeAuth(id: profile.id, username: profile.username, kind: profile.auth) : nil
-        } catch {
-            fail(error, for: connectionID)
-            return
-        }
         let askHost: (String, String, @escaping (Bool) -> Void) -> Void = { [weak self] address, fingerprint, answer in
             DispatchQueue.main.async {
                 guard let self, self.connectionID == connectionID else {
@@ -461,139 +434,30 @@ final class PanelTunnel: ObservableObject {
                 self.hostChallenge = HostKeyChallenge(fingerprint: fingerprint, address: address, resolve: answer)
             }
         }
-        let entryHostAuth = HostKeyDelegate(id: entryID, address: "\(entryHost):\(entryPort)", challenge: askHost)
-        let targetHostAuth = endpoint.usesNestedSSH(for: profile)
-            ? HostKeyDelegate(id: profile.id, address: "\(profile.host):\(profile.port)", challenge: askHost) : nil
         let eventLoopGroup = MultiThreadedEventLoopGroup(numberOfThreads: 1)
         group = eventLoopGroup
-        let bootstrap = ClientBootstrap(group: eventLoopGroup)
-            .channelInitializer { [weak self] channel in
-                channel.eventLoop.makeCompletedFuture {
-                    let ssh = NIOSSHHandler(
-                        role: .client(.init(userAuthDelegate: entryCredentials, serverAuthDelegate: entryHostAuth)),
-                        allocator: channel.allocator, inboundChildChannelInitializer: nil)
-                    try channel.pipeline.syncOperations.addHandler(ssh)
-                    try channel.pipeline.syncOperations.addHandler(PanelSSHErrorHandler { error in
-                        DispatchQueue.main.async { self?.fail(error, for: connectionID) }
-                    })
-                }
-            }
-            .channelOption(ChannelOptions.socket(SocketOptionLevel(IPPROTO_TCP), TCP_NODELAY), value: 1)
-
-        bootstrap.connect(host: entryHost, port: entryPort).whenComplete { [weak self] result in
-            switch result {
-            case .failure(let error):
-                DispatchQueue.main.async { self?.fail(error, for: connectionID) }
-            case .success(let channel):
+        do {
+            let route = try SSHRouteConnector.connect(profile.route(to: endpoint), group: eventLoopGroup, review: askHost,
+                started: { [weak self] channel in
+                    DispatchQueue.main.async {
+                        guard let self, self.connectionID == connectionID else { channel.close(promise: nil); return }
+                        self.parent = channel
+                    }
+                }, failure: { [weak self] error in
+                    DispatchQueue.main.async { self?.fail(error, for: connectionID) }
+                })
+            route.whenComplete { [weak self] result in
                 DispatchQueue.main.async {
-                    guard let self, self.connectionID == connectionID,
-                          let activeGroup = self.group, activeGroup === eventLoopGroup else {
-                        channel.close(promise: nil)
-                        return
-                    }
-                    self.parent = channel
-                    self.observeTransport(channel, for: connectionID)
-                    self.prepareDestination(entry: channel, profile: profile, endpoint: endpoint,
-                                            targetCredentials: targetCredentials, targetHostAuth: targetHostAuth,
-                                            group: eventLoopGroup, connectionID: connectionID)
-                }
-            }
-        }
-    }
-
-    private func observeTransport(_ channel: Channel, for connectionID: UUID) {
-        channel.closeFuture.whenComplete { [weak self] _ in
-            DispatchQueue.main.async {
-                guard let self, self.connectionID == connectionID else { return }
-                self.fail(PanelTunnelError.connectionClosed, for: connectionID)
-            }
-        }
-    }
-
-    private func prepareDestination(entry: Channel, profile: SSHServer, endpoint: PanelEndpoint,
-                                    targetCredentials: ClientAuthDelegate?, targetHostAuth: HostKeyDelegate?,
-                                    group eventLoopGroup: MultiThreadedEventLoopGroup, connectionID: UUID) {
-        guard let origin = entry.localAddress else {
-            fail(PanelTunnelError.noOriginAddress, for: connectionID)
-            return
-        }
-        entry.pipeline.handler(type: NIOSSHHandler.self).whenComplete { [weak self] handlerResult in
-            DispatchQueue.main.async {
-                guard let self, self.connectionID == connectionID else { return }
-                switch handlerResult {
-                case .failure(let error): self.fail(error, for: connectionID)
-                case .success(let entrySSH):
-                    guard endpoint.usesNestedSSH(for: profile) else {
-                        self.probePanel(using: entrySSH, transport: entry, origin: origin,
-                                        group: eventLoopGroup, connectionID: connectionID)
-                        return
-                    }
-                    guard let targetCredentials, let targetHostAuth else {
-                        self.fail(PanelTunnelError.invalidChannel, for: connectionID)
-                        return
-                    }
-                    self.openNestedDestination(entrySSH: entrySSH, entry: entry, origin: origin,
-                                               profile: profile, targetCredentials: targetCredentials,
-                                               targetHostAuth: targetHostAuth, group: eventLoopGroup,
-                                               connectionID: connectionID)
-                }
-            }
-        }
-    }
-
-    private func openNestedDestination(entrySSH: NIOSSHHandler, entry: Channel, origin: SocketAddress,
-                                       profile: SSHServer, targetCredentials: ClientAuthDelegate,
-                                       targetHostAuth: HostKeyDelegate,
-                                       group eventLoopGroup: MultiThreadedEventLoopGroup, connectionID: UUID) {
-        let direct = SSHChannelType.DirectTCPIP(
-            targetHost: profile.host, targetPort: profile.port, originatorAddress: origin)
-        let promise = entry.eventLoop.makePromise(of: Channel.self)
-        entry.eventLoop.execute {
-            guard entry.isActive else {
-                promise.fail(PanelTunnelError.connectionClosed)
-                return
-            }
-            entrySSH.createChannel(promise, channelType: .directTCPIP(direct)) { [weak self] tunnel, type in
-                guard case .directTCPIP = type else {
-                    return tunnel.eventLoop.makeFailedFuture(PanelTunnelError.invalidChannel)
-                }
-                return tunnel.eventLoop.makeCompletedFuture {
-                    let nested = NIOSSHHandler(
-                        role: .client(.init(userAuthDelegate: targetCredentials, serverAuthDelegate: targetHostAuth)),
-                        allocator: tunnel.allocator, inboundChildChannelInitializer: nil)
-                    try tunnel.pipeline.syncOperations.addHandler(SSHStreamWrapper())
-                    try tunnel.pipeline.syncOperations.addHandler(nested)
-                    try tunnel.pipeline.syncOperations.addHandler(PanelSSHErrorHandler { error in
-                        DispatchQueue.main.async { self?.fail(error, for: connectionID) }
-                    })
-                }
-            }
-        }
-        promise.futureResult.whenComplete { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self, self.connectionID == connectionID else {
-                    if case .success(let channel) = result { channel.close(promise: nil) }
-                    return
-                }
-                switch result {
-                case .failure(let error): self.fail(error, for: connectionID)
-                case .success(let tunnel):
-                    self.nestedTransport = tunnel
-                    self.observeTransport(tunnel, for: connectionID)
-                    tunnel.pipeline.handler(type: NIOSSHHandler.self).whenComplete { [weak self] nestedResult in
-                        DispatchQueue.main.async {
-                            guard let self, self.connectionID == connectionID else { return }
-                            switch nestedResult {
-                            case .failure(let error): self.fail(error, for: connectionID)
-                            case .success(let nestedSSH):
-                                self.probePanel(using: nestedSSH, transport: tunnel, origin: origin,
-                                                group: eventLoopGroup, connectionID: connectionID)
-                            }
-                        }
+                    guard let self, self.connectionID == connectionID else { return }
+                    switch result {
+                    case .failure(let error): self.fail(error, for: connectionID)
+                    case .success(let connection):
+                        self.probePanel(using: connection.ssh, transport: connection.transport,
+                                        origin: connection.origin, group: eventLoopGroup, connectionID: connectionID)
                     }
                 }
             }
-        }
+        } catch { fail(error, for: connectionID) }
     }
 
     private func probePanel(using ssh: NIOSSHHandler, transport: Channel, origin: SocketAddress,
@@ -1068,7 +932,6 @@ final class PanelTunnel: ObservableObject {
         status = "Отключено"
         let oldListener = listener
         let oldParent = parent
-        let oldNestedTransport = nestedTransport
         let oldBootstrapChannel = bootstrapChannel
         let oldDeploymentChannel = deploymentChannel
         let oldInstallChannel = installChannel
@@ -1077,7 +940,6 @@ final class PanelTunnel: ObservableObject {
         let oldGroup = group
         listener = nil
         parent = nil
-        nestedTransport = nil
         destinationSSH = nil
         destinationTransport = nil
         destinationAddress = nil
@@ -1108,7 +970,7 @@ final class PanelTunnel: ObservableObject {
         group = nil
         let closeFutures = [oldListener, oldBootstrapChannel, oldDeploymentChannel,
                             oldInstallChannel, oldInstallStatusChannel,
-                            oldNativeGrantChannel, oldNestedTransport, oldParent]
+                            oldNativeGrantChannel, oldParent]
             .compactMap { $0?.close() }
         if let oldGroup {
             EventLoopFuture.whenAllComplete(closeFutures, on: oldGroup.next()).whenComplete { _ in
@@ -1326,23 +1188,6 @@ final class PanelTunnel: ObservableObject {
             } catch { return false }
         }
         return true
-    }
-
-    private func makeAuth(id: UUID, username: String, kind: SSHAuthKind) throws -> ClientAuthDelegate {
-        switch kind {
-        case .password:
-            guard let password = KeychainStore.string(for: KeychainStore.passwordAccount(id)) else {
-                throw SSHSessionError.missingSecret
-            }
-            return ClientAuthDelegate(username: username, password: password, privateKey: nil)
-        case .ed25519:
-            guard let raw = KeychainStore.data(for: KeychainStore.keyAccount(id)),
-                  let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: raw) else {
-                throw SSHSessionError.missingSecret
-            }
-            return ClientAuthDelegate(username: username, password: nil,
-                                      privateKey: NIOSSHPrivateKey(ed25519Key: key))
-        }
     }
 
     private func fail(_ error: Error, for connectionID: UUID) {

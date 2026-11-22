@@ -21,6 +21,7 @@ struct SSHJumpHost: Codable, Equatable {
 }
 
 struct SSHServer: Codable, Identifiable, Equatable {
+    static let maximumHops = 16
     var id: UUID
     var name: String
     var host: String
@@ -28,8 +29,34 @@ struct SSHServer: Codable, Identifiable, Equatable {
     var username: String
     var auth: SSHAuthKind
     var jump: SSHJumpHost?
+    var hops: [SSHJumpHost]? = nil
 
     var address: String { "\(username)@\(host):\(port)" }
+
+    var intermediates: [SSHJumpHost] { hops ?? jump.map { [$0] } ?? [] }
+
+    func route(to endpoint: PanelEndpoint = .target) throws -> [SSHJumpHost] {
+        let path = intermediates
+        let target = SSHJumpHost(id: id, host: host, port: port, username: username, auth: auth)
+        let peers = path + [target]
+        guard jump == nil || hops == nil, path.count <= Self.maximumHops,
+              Set(peers.map(\.id)).count == peers.count else { throw SSHRouteError.invalidRoute }
+        return endpoint == .entry ? [peers[0]] : peers
+    }
+}
+
+enum SSHRouteError: LocalizedError {
+    case invalidRoute
+    case addressUnavailable
+    case disconnected
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidRoute: return "Проверьте SSH-маршрут. Допускается до 16 переходов."
+        case .addressUnavailable: return "Не удалось определить локальный адрес SSH-сеанса."
+        case .disconnected: return "Соединение SSH прервано."
+        }
+    }
 }
 
 /// Selects the SSH server that owns the Hub loopback port. With no jump host,
@@ -39,12 +66,12 @@ enum PanelEndpoint {
     case target
 
     func address(for server: SSHServer) -> String {
-        if self == .entry, let jump = server.jump { return jump.address }
+        if self == .entry, let jump = server.intermediates.first { return jump.address }
         return server.address
     }
 
     func usesNestedSSH(for server: SSHServer) -> Bool {
-        self == .target && server.jump != nil
+        self == .target && !server.intermediates.isEmpty
     }
 }
 

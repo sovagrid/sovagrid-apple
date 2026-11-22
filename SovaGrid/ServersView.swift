@@ -28,7 +28,10 @@ struct ServersView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(server.name).font(.headline)
                             Text(server.address).font(.subheadline).foregroundStyle(.secondary)
-                            if let jump = server.jump {
+                            if server.intermediates.count > 1 {
+                                Text("SSH-маршрут · переходов \(server.intermediates.count)")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            } else if let jump = server.intermediates.first {
                                 Text("Через \(jump.address)").font(.caption).foregroundStyle(.secondary)
                             }
                             Text(server.auth.rawValue).font(.caption).foregroundStyle(.secondary)
@@ -78,6 +81,8 @@ struct AddServerView: View {
     @State private var jumpUsername = ""
     @State private var jumpAuth: SSHAuthKind = .password
     @State private var jumpPassword = ""
+    @State private var additionalHops: [SSHAdditionalHopDraft] = []
+    @State private var showReverseTunnelHelp = false
     @State private var targetImportedKey: Data?
     @State private var targetKeyPassphrase = ""
     @State private var targetKeySource: KeySource = .generated
@@ -201,6 +206,7 @@ struct AddServerView: View {
                         }
                     }
                 }
+                if viaJump { additionalRoute }
             }
             .navigationTitle("Новый сервер")
             .toolbar {
@@ -253,7 +259,12 @@ struct AddServerView: View {
             if kind != .ed25519 { jumpKeyPassphrase = "" }
         }
         .onChange(of: viaJump) { _, enabled in
-            if !enabled { jumpKeyPassphrase = "" }
+            if !enabled {
+                jumpPassword = ""
+                jumpKeyPassphrase = ""
+                additionalHops.removeAll()
+                showReverseTunnelHelp = false
+            }
         }
         .onChange(of: targetKeySource) { _, source in
             if source != .imported { targetImportedKey = nil; targetKeyName = ""; targetKeyPassphrase = "" }
@@ -261,6 +272,37 @@ struct AddServerView: View {
         .onChange(of: jumpKeySource) { _, source in
             if source != .imported { jumpImportedKey = nil; jumpKeyName = ""; jumpKeyPassphrase = "" }
         }
+    }
+
+    private var additionalRoute: some View {
+        Section("SSH-маршрут") {
+            ForEach($additionalHops) { $hop in
+                if let index = additionalHops.firstIndex(where: { $0.id == hop.id }) {
+                    let id = hop.id
+                    SSHAdditionalHopEditor(draft: $hop, number: index + 2,
+                        moveUp: index > 0 ? { moveHop(id, direction: -1) } : nil,
+                        moveDown: index < additionalHops.count - 1 ? { moveHop(id, direction: 1) } : nil,
+                        remove: { additionalHops.removeAll { $0.id == id } })
+                }
+            }
+            Button("Добавить переход") { additionalHops.append(SSHAdditionalHopDraft()) }
+                .disabled(additionalHops.count >= SSHServer.maximumHops - 1)
+            Button("Цель за обратным туннелем") {
+                host = "127.0.0.1"
+                port = ""
+                showReverseTunnelHelp = true
+            }
+            if showReverseTunnelHelp {
+                Text("В разделе подключения укажите порт уже настроенного туннеля на последнем узле.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func moveHop(_ id: UUID, direction: Int) {
+        guard let index = additionalHops.firstIndex(where: { $0.id == id }),
+              additionalHops.indices.contains(index + direction) else { return }
+        additionalHops.swapAt(index, index + direction)
     }
 
     private func save() {
@@ -289,11 +331,22 @@ struct AddServerView: View {
                 ? try selectedKey(source: targetKeySource, imported: targetImportedKey, savedID: targetSavedKeyID) : nil
             let jumpKey = viaJump && jumpAuth == .ed25519
                 ? try selectedKey(source: jumpKeySource, imported: jumpImportedKey, savedID: jumpSavedKeyID) : nil
+            let route = try (viaJump ? additionalHops : []).map { hop in
+                let key: Data?
+                if hop.auth == .ed25519 {
+                    guard let keyID = hop.savedKeyID else { throw SSHKeyStoreError.missingKey }
+                    key = try keys.privateSeed(for: keyID)
+                } else {
+                    key = nil
+                }
+                return SSHHopInput(host: hop.host, port: Int(hop.port) ?? 0, username: hop.username,
+                                   auth: hop.auth, password: hop.password, privateKey: key)
+            }
             try store.add(name: name, host: host, port: Int(port) ?? 0, username: username, auth: auth, password: password,
                           jumpHost: viaJump ? jumpHost : "", jumpPort: Int(jumpPort) ?? 0,
                           jumpUsername: jumpUsername, jumpAuth: jumpAuth, jumpPassword: jumpPassword,
                           targetPrivateKey: auth == .ed25519 ? targetKey : nil,
-                          jumpPrivateKey: jumpKey)
+                          jumpPrivateKey: jumpKey, additionalHops: route)
             clearSecrets()
             dismiss()
         } catch {
@@ -336,6 +389,57 @@ struct AddServerView: View {
         jumpImportedKey = nil
         targetKeyName = ""
         jumpKeyName = ""
+        for index in additionalHops.indices { additionalHops[index].password = "" }
+    }
+}
+
+private struct SSHAdditionalHopDraft: Identifiable {
+    let id = UUID()
+    var host = ""
+    var port = "22"
+    var username = ""
+    var auth: SSHAuthKind = .password
+    var password = ""
+    var savedKeyID: UUID?
+}
+
+private struct SSHAdditionalHopEditor: View {
+    @EnvironmentObject private var keys: SSHKeyStore
+    @Binding var draft: SSHAdditionalHopDraft
+    let number: Int
+    let moveUp: (() -> Void)?
+    let moveDown: (() -> Void)?
+    let remove: () -> Void
+
+    var body: some View {
+        DisclosureGroup(draft.host.isEmpty ? "Переход \(number)" : "Переход \(number) · \(draft.host)") {
+            TextField("Адрес узла", text: $draft.host).serverTextInput()
+            TextField("Порт SSH", text: $draft.port).serverNumberInput()
+            TextField("Пользователь SSH", text: $draft.username).serverTextInput()
+            Picker("Способ входа", selection: $draft.auth) {
+                ForEach(SSHAuthKind.allCases) { kind in Text(kind.rawValue).tag(kind) }
+            }
+            if draft.auth == .password {
+                SecureField("Пароль SSH", text: $draft.password)
+            } else {
+                Picker("SSH-ключ", selection: $draft.savedKeyID) {
+                    Text("Выберите ключ").tag(nil as UUID?)
+                    ForEach(keys.keys) { key in Text(key.name).tag(Optional(key.id)) }
+                }
+                if let id = draft.savedKeyID, let publicKey = keys.publicKey(for: id) {
+                    SSHPublicKeyView(publicKey: publicKey)
+                }
+                NavigationLink("Управлять SSH-ключами") { SSHKeysView() }
+            }
+            HStack {
+                if let moveUp { Button("Выше", action: moveUp) }
+                if let moveDown { Button("Ниже", action: moveDown) }
+                Spacer()
+                Button("Убрать переход", role: .destructive, action: remove)
+            }
+            .buttonStyle(.borderless)
+        }
+        .onChange(of: draft.auth) { _, _ in draft.password = "" }
     }
 }
 

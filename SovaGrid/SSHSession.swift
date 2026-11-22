@@ -112,7 +112,7 @@ final class HostKeyDelegate: NIOSSHClientServerAuthenticationDelegate, @unchecke
     }
 }
 
-/// Lets a second SSH handshake run directly inside a bastion's direct-tcpip channel.
+/// Carries a nested SSH handshake over a direct-tcpip channel.
 final class SSHStreamWrapper: ChannelDuplexHandler {
     typealias InboundIn = SSHChannelData
     typealias InboundOut = ByteBuffer
@@ -177,16 +177,6 @@ private final class SSHOutputHandler: ChannelInboundHandler {
     }
 }
 
-private final class SSHParentErrorHandler: ChannelInboundHandler {
-    typealias InboundIn = Any
-    private let failure: (Error) -> Void
-    init(failure: @escaping (Error) -> Void) { self.failure = failure }
-    func errorCaught(context: ChannelHandlerContext, error: Error) {
-        failure(error)
-        context.close(promise: nil)
-    }
-}
-
 @MainActor
 final class SSHSession: ObservableObject {
     @Published private(set) var status = "Отключено"
@@ -209,20 +199,6 @@ final class SSHSession: ObservableObject {
         errorMessage = nil
         status = "Подключение…"
 
-        let targetAuth: ClientAuthDelegate
-        let entryAuth: ClientAuthDelegate
-        do {
-            targetAuth = try makeAuth(id: server.id, username: server.username, kind: server.auth)
-            if let jump = server.jump {
-                entryAuth = try makeAuth(id: jump.id, username: jump.username, kind: jump.auth)
-            } else {
-                entryAuth = targetAuth
-            }
-        } catch {
-            fail(error, for: id)
-            return
-        }
-
         let askHost: (String, String, @escaping (Bool) -> Void) -> Void = { [weak self] address, fingerprint, answer in
             DispatchQueue.main.async {
                 guard let self, self.connectionID == id else {
@@ -232,10 +208,6 @@ final class SSHSession: ObservableObject {
                 self.hostChallenge = HostKeyChallenge(fingerprint: fingerprint, address: address, resolve: answer)
             }
         }
-        let entryHost = server.jump?.host ?? server.host
-        let entryPort = server.jump?.port ?? server.port
-        let entryID = server.jump?.id ?? server.id
-        let entryHostAuth = HostKeyDelegate(id: entryID, address: "\(entryHost):\(entryPort)", challenge: askHost)
         let initialColumns = terminalColumns
         let initialRows = terminalRows
 
@@ -293,100 +265,27 @@ final class SSHSession: ObservableObject {
 
         let eventLoopGroup = MultiThreadedEventLoopGroup(numberOfThreads: 1)
         group = eventLoopGroup
-        let bootstrap = ClientBootstrap(group: eventLoopGroup)
-            .channelInitializer { [weak self] channel in
-                channel.eventLoop.makeCompletedFuture {
-                    let ssh = NIOSSHHandler(role: .client(.init(userAuthDelegate: entryAuth, serverAuthDelegate: entryHostAuth)),
-                                            allocator: channel.allocator, inboundChildChannelInitializer: nil)
-                    try channel.pipeline.syncOperations.addHandler(ssh)
-                    try channel.pipeline.syncOperations.addHandler(SSHParentErrorHandler { error in
-                        DispatchQueue.main.async { self?.fail(error, for: id) }
-                    })
-                }
-            }
-            .channelOption(ChannelOptions.socket(SocketOptionLevel(IPPROTO_TCP), TCP_NODELAY), value: 1)
-
-        bootstrap.connect(host: entryHost, port: entryPort).whenComplete { [weak self] result in
-            switch result {
-            case .failure(let error):
-                DispatchQueue.main.async { self?.fail(error, for: id) }
-            case .success(let channel):
+        do {
+            let route = try SSHRouteConnector.connect(server.route(), group: eventLoopGroup, review: askHost,
+                started: { [weak self] channel in
+                    DispatchQueue.main.async {
+                        guard let self, self.connectionID == id else { channel.close(promise: nil); return }
+                        self.parent = channel
+                    }
+                }, failure: { [weak self] error in
+                    DispatchQueue.main.async { self?.fail(error, for: id) }
+                })
+            route.whenComplete { [weak self] result in
                 DispatchQueue.main.async {
-                    guard self?.connectionID == id else {
-                        channel.close(promise: nil)
-                        return
-                    }
-                    self?.parent = channel
-                }
-                channel.pipeline.handler(type: NIOSSHHandler.self).whenComplete { result in
+                    guard let self, self.connectionID == id else { return }
                     switch result {
-                    case .failure(let error):
-                        DispatchQueue.main.async { self?.fail(error, for: id) }
-                    case .success(let handler):
-                        guard server.jump != nil else {
-                            openShell(handler, channel)
-                            return
-                        }
-                        guard let origin = channel.localAddress else {
-                            DispatchQueue.main.async { self?.fail(SSHSessionError.invalidHostKey, for: id) }
-                            return
-                        }
-                        let direct = SSHChannelType.DirectTCPIP(
-                            targetHost: server.host, targetPort: server.port, originatorAddress: origin)
-                        let promise = channel.eventLoop.makePromise(of: Channel.self)
-                        let targetHostAuth = HostKeyDelegate(
-                            id: server.id, address: "\(server.host):\(server.port)", challenge: askHost)
-                        handler.createChannel(promise, channelType: .directTCPIP(direct)) { tunnel, type in
-                            guard case .directTCPIP = type else {
-                                return tunnel.eventLoop.makeFailedFuture(SSHSessionError.unsupportedAuthentication)
-                            }
-                            return tunnel.eventLoop.makeCompletedFuture {
-                                let nested = NIOSSHHandler(
-                                    role: .client(.init(userAuthDelegate: targetAuth, serverAuthDelegate: targetHostAuth)),
-                                    allocator: tunnel.allocator, inboundChildChannelInitializer: nil)
-                                try tunnel.pipeline.syncOperations.addHandler(SSHStreamWrapper())
-                                try tunnel.pipeline.syncOperations.addHandler(nested)
-                                try tunnel.pipeline.syncOperations.addHandler(SSHParentErrorHandler { error in
-                                    DispatchQueue.main.async { self?.fail(error, for: id) }
-                                })
-                            }
-                        }
-                        promise.futureResult.whenComplete { tunnelResult in
-                            switch tunnelResult {
-                            case .failure(let error):
-                                DispatchQueue.main.async { self?.fail(error, for: id) }
-                            case .success(let tunnel):
-                                tunnel.pipeline.handler(type: NIOSSHHandler.self).whenComplete { nestedResult in
-                                    switch nestedResult {
-                                    case .failure(let error):
-                                        DispatchQueue.main.async { self?.fail(error, for: id) }
-                                    case .success(let nested):
-                                        openShell(nested, tunnel)
-                                    }
-                                }
-                            }
-                        }
+                    case .failure(let error): self.fail(error, for: id)
+                    case .success(let connection):
+                        connection.transport.eventLoop.execute { openShell(connection.ssh, connection.transport) }
                     }
                 }
             }
-        }
-    }
-
-    private func makeAuth(id: UUID, username: String, kind: SSHAuthKind) throws -> ClientAuthDelegate {
-        switch kind {
-        case .password:
-            guard let password = KeychainStore.string(for: KeychainStore.passwordAccount(id)) else {
-                throw SSHSessionError.missingSecret
-            }
-            return ClientAuthDelegate(username: username, password: password, privateKey: nil)
-        case .ed25519:
-            guard let raw = KeychainStore.data(for: KeychainStore.keyAccount(id)),
-                  let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: raw) else {
-                throw SSHSessionError.missingSecret
-            }
-            return ClientAuthDelegate(username: username, password: nil,
-                                      privateKey: NIOSSHPrivateKey(ed25519Key: key))
-        }
+        } catch { fail(error, for: id) }
     }
 
     func send(_ bytes: [UInt8]) {

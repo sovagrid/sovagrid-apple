@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // SovaGrid — Copyright (C) 2026 Jigokuraku01
 
-import Crypto
 import Foundation
 import NIOCore
 import NIOPosix
@@ -154,20 +153,6 @@ final class SFTPTransfer: ObservableObject {
             self.finish(.failure(SFTPWireError.timedOut), id: id)
         }
 
-        let targetAuth: ClientAuthDelegate
-        let entryAuth: ClientAuthDelegate
-        do {
-            targetAuth = try makeAuth(id: server.id, username: server.username, kind: server.auth)
-            if let jump = server.jump {
-                entryAuth = try makeAuth(id: jump.id, username: jump.username, kind: jump.auth)
-            } else {
-                entryAuth = targetAuth
-            }
-        } catch {
-            finish(.failure(error), id: id)
-            return
-        }
-
         let askHost: (String, String, @escaping (Bool) -> Void) -> Void = { [weak self] address, fingerprint, answer in
             DispatchQueue.main.async {
                 guard let self, self.operationID == id else {
@@ -177,99 +162,29 @@ final class SFTPTransfer: ObservableObject {
                 self.hostChallenge = HostKeyChallenge(fingerprint: fingerprint, address: address, resolve: answer)
             }
         }
-        let entryHost = server.jump?.host ?? server.host
-        let entryPort = server.jump?.port ?? server.port
-        let entryID = server.jump?.id ?? server.id
-        let entryHostAuth = HostKeyDelegate(id: entryID, address: "\(entryHost):\(entryPort)", challenge: askHost)
-        let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
-        self.group = group
-        let bootstrap = ClientBootstrap(group: group)
-            .channelInitializer { channel in
-                channel.eventLoop.makeCompletedFuture {
-                    let ssh = NIOSSHHandler(
-                        role: .client(.init(userAuthDelegate: entryAuth, serverAuthDelegate: entryHostAuth)),
-                        allocator: channel.allocator, inboundChildChannelInitializer: nil)
-                    try channel.pipeline.syncOperations.addHandler(ssh)
-                }
-            }
-            .channelOption(ChannelOptions.socket(SocketOptionLevel(IPPROTO_TCP), TCP_NODELAY), value: 1)
-        bootstrap.connect(host: entryHost, port: entryPort).whenComplete { [weak self] result in
-            switch result {
-            case .failure(let error):
-                DispatchQueue.main.async { self?.finish(.failure(error), id: id) }
-            case .success(let channel):
+        let eventLoopGroup = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+        self.group = eventLoopGroup
+        do {
+            let route = try SSHRouteConnector.connect(server.route(), group: eventLoopGroup, review: askHost,
+                started: { [weak self] channel in
+                    DispatchQueue.main.async {
+                        guard let self, self.operationID == id else { channel.close(promise: nil); return }
+                        self.parent = channel
+                    }
+                }, failure: { [weak self] error in
+                    DispatchQueue.main.async { self?.finish(.failure(error), id: id) }
+                })
+            route.whenComplete { [weak self] result in
                 DispatchQueue.main.async {
-                    guard let self, self.operationID == id else {
-                        channel.close(promise: nil)
-                        return
-                    }
-                    self.parent = channel
-                }
-                channel.pipeline.handler(type: NIOSSHHandler.self).whenComplete { result in
+                    guard let self, self.operationID == id else { return }
                     switch result {
-                    case .failure(let error):
-                        DispatchQueue.main.async { self?.finish(.failure(error), id: id) }
-                    case .success(let ssh):
-                        if server.jump == nil {
-                            DispatchQueue.main.async {
-                                self?.openSFTP(using: ssh, transport: channel, job: job, id: id)
-                            }
-                        } else {
-                            DispatchQueue.main.async {
-                                self?.openNested(server: server, entry: channel, ssh: ssh,
-                                                 auth: targetAuth, challenge: askHost, job: job, id: id)
-                            }
-                        }
+                    case .failure(let error): self.finish(.failure(error), id: id)
+                    case .success(let connection):
+                        self.openSFTP(using: connection.ssh, transport: connection.transport, job: job, id: id)
                     }
                 }
             }
-        }
-    }
-
-    private func openNested(server: SSHServer, entry: Channel, ssh: NIOSSHHandler,
-                            auth: ClientAuthDelegate,
-                            challenge: @escaping (String, String, @escaping (Bool) -> Void) -> Void,
-                            job: SFTPJob, id: UUID) {
-        guard let origin = entry.localAddress else {
-            DispatchQueue.main.async { self.finish(.failure(SFTPWireError.unexpectedResponse), id: id) }
-            return
-        }
-        let targetHostAuth = HostKeyDelegate(
-            id: server.id, address: "\(server.host):\(server.port)", challenge: challenge)
-        let direct = SSHChannelType.DirectTCPIP(
-            targetHost: server.host, targetPort: server.port, originatorAddress: origin)
-        let promise = entry.eventLoop.makePromise(of: Channel.self)
-        entry.eventLoop.execute {
-            ssh.createChannel(promise, channelType: .directTCPIP(direct)) { tunnel, type in
-                guard case .directTCPIP = type else {
-                    return tunnel.eventLoop.makeFailedFuture(SFTPWireError.unexpectedResponse)
-                }
-                return tunnel.eventLoop.makeCompletedFuture {
-                    let nested = NIOSSHHandler(
-                        role: .client(.init(userAuthDelegate: auth, serverAuthDelegate: targetHostAuth)),
-                        allocator: tunnel.allocator, inboundChildChannelInitializer: nil)
-                    try tunnel.pipeline.syncOperations.addHandler(SSHStreamWrapper())
-                    try tunnel.pipeline.syncOperations.addHandler(nested)
-                }
-            }
-        }
-        promise.futureResult.whenComplete { [weak self] result in
-            switch result {
-            case .failure(let error):
-                DispatchQueue.main.async { self?.finish(.failure(error), id: id) }
-            case .success(let tunnel):
-                tunnel.pipeline.handler(type: NIOSSHHandler.self).whenComplete { nestedResult in
-                    switch nestedResult {
-                    case .failure(let error):
-                        DispatchQueue.main.async { self?.finish(.failure(error), id: id) }
-                    case .success(let nested):
-                        DispatchQueue.main.async {
-                            self?.openSFTP(using: nested, transport: tunnel, job: job, id: id)
-                        }
-                    }
-                }
-            }
-        }
+        } catch { finish(.failure(error), id: id) }
     }
 
     private func openSFTP(using ssh: NIOSSHHandler, transport: Channel, job: SFTPJob, id: UUID) {
@@ -307,23 +222,6 @@ final class SFTPTransfer: ObservableObject {
                     DispatchQueue.main.async { self?.finish(result, id: id) }
                 }
             }
-        }
-    }
-
-    private func makeAuth(id: UUID, username: String, kind: SSHAuthKind) throws -> ClientAuthDelegate {
-        switch kind {
-        case .password:
-            guard let password = KeychainStore.string(for: KeychainStore.passwordAccount(id)) else {
-                throw SSHSessionError.missingSecret
-            }
-            return ClientAuthDelegate(username: username, password: password, privateKey: nil)
-        case .ed25519:
-            guard let raw = KeychainStore.data(for: KeychainStore.keyAccount(id)),
-                  let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: raw) else {
-                throw SSHSessionError.missingSecret
-            }
-            return ClientAuthDelegate(username: username, password: nil,
-                                      privateKey: NIOSSHPrivateKey(ed25519Key: key))
         }
     }
 

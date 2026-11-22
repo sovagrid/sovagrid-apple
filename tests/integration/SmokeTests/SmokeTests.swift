@@ -21,13 +21,13 @@ final class SmokeTests: XCTestCase {
             let name = app.textFields["Название"]
             name.tap()
             name.typeText(profileName)
-            let targetAddress = app.textFields["Адрес или IP"]
+            let targetAddress = app.textFields["ssh-target-host"]
             targetAddress.tap()
             targetAddress.typeText("127.0.0.1")
-            let targetPort = app.textFields["Порт"]
+            let targetPort = app.textFields["ssh-target-port"]
             targetPort.tap()
             targetPort.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2) + "22222")
-            let targetUser = app.textFields["Пользователь"]
+            let targetUser = app.textFields["ssh-target-user"]
             targetUser.tap()
             targetUser.typeText(fixtureUser + "\n")
             app.buttons["Способ, Пароль"].tap()
@@ -35,19 +35,19 @@ final class SmokeTests: XCTestCase {
             let createTargetKey = app.buttons["Создать ключ и показать открытый ключ"]
             reveal(createTargetKey, in: app)
             createTargetKey.tap()
-            let jumpSwitch = app.switches["Подключаться через SSH"]
+            let jumpSwitch = app.switches["ssh-via-jump"]
             reveal(jumpSwitch, in: app)
             jumpSwitch.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
             XCTAssertEqual(jumpSwitch.value as? String, "1", app.debugDescription)
-            let jumpAddress = app.textFields["Адрес перехода"]
+            let jumpAddress = app.textFields["ssh-first-hop-host"]
             reveal(jumpAddress, in: app)
             jumpAddress.tap()
             jumpAddress.typeText("127.0.0.1")
-            let jumpPort = app.textFields["Порт перехода"]
+            let jumpPort = app.textFields["ssh-first-hop-port"]
             reveal(jumpPort, in: app)
             jumpPort.tap()
             jumpPort.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2) + "22221")
-            let jumpUser = app.textFields["Пользователь перехода"]
+            let jumpUser = app.textFields["ssh-first-hop-user"]
             reveal(jumpUser, in: app)
             jumpUser.tap()
             jumpUser.typeText(fixtureUser + "\n")
@@ -139,13 +139,13 @@ final class SmokeTests: XCTestCase {
         let name = app.textFields["Название"]
         name.tap()
         name.typeText("SovaGrid timeout fixture")
-        let address = app.textFields["Адрес или IP"]
+        let address = app.textFields["ssh-target-host"]
         address.tap()
         address.typeText("127.0.0.1")
-        let port = app.textFields["Порт"]
+        let port = app.textFields["ssh-target-port"]
         port.tap()
         port.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2) + "22223")
-        let user = app.textFields["Пользователь"]
+        let user = app.textFields["ssh-target-user"]
         user.tap()
         user.typeText(fixtureUser + "\n")
         app.buttons["Способ, Пароль"].tap()
@@ -237,7 +237,7 @@ final class SmokeTests: XCTestCase {
         app.buttons["Ключ сервера, Создать новый"].tap()
         app.buttons["Импортировать"].tap()
         XCTAssertTrue(app.buttons["Выбрать приватный ключ OpenSSH"].exists, app.debugDescription)
-        let jumpSwitch = app.switches["Подключаться через SSH"]
+        let jumpSwitch = app.switches["ssh-via-jump"]
         jumpSwitch.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
         app.swipeUp()
         app.buttons["Вход на переходе, Пароль"].tap()
@@ -260,10 +260,10 @@ final class SmokeTests: XCTestCase {
         app.buttons["Добавить сервер"].tap()
         app.textFields["Название"].tap()
         app.textFields["Название"].typeText("Missing import fixture")
-        app.textFields["Адрес или IP"].tap()
-        app.textFields["Адрес или IP"].typeText("127.0.0.1")
-        app.textFields["Пользователь"].tap()
-        app.textFields["Пользователь"].typeText("fixture\n")
+        app.textFields["ssh-target-host"].tap()
+        app.textFields["ssh-target-host"].typeText("127.0.0.1")
+        app.textFields["ssh-target-user"].tap()
+        app.textFields["ssh-target-user"].typeText("fixture\n")
         app.buttons["Способ, Пароль"].tap()
         app.buttons["Ключ Ed25519"].tap()
         app.buttons["Ключ сервера, Создать новый"].tap()

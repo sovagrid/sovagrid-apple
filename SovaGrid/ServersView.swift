@@ -82,7 +82,6 @@ struct AddServerView: View {
     @State private var jumpAuth: SSHAuthKind = .password
     @State private var jumpPassword = ""
     @State private var additionalHops: [SSHAdditionalHopDraft] = []
-    @State private var showReverseTunnelHelp = false
     @State private var targetImportedKey: Data?
     @State private var targetKeyPassphrase = ""
     @State private var targetKeySource: KeySource = .generated
@@ -100,15 +99,8 @@ struct AddServerView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Подключение") {
-                    TextField("Название", text: $name)
-                    TextField("Адрес или IP", text: $host)
-                        .serverTextInput()
-                    TextField("Порт", text: $port).serverNumberInput()
-                    TextField("Пользователь", text: $username)
-                        .serverTextInput()
-                }
-                Section("SSH-вход") {
+                targetSection
+                Section("SSH-вход на конечный сервер") {
                     Picker("Способ", selection: $auth) {
                         ForEach(SSHAuthKind.allCases) { kind in Text(kind.rawValue).tag(kind) }
                     }
@@ -153,14 +145,18 @@ struct AddServerView: View {
                         }
                     }
                 }
-                Section("Промежуточный SSH-сервер") {
-                    Toggle("Подключаться через SSH", isOn: $viaJump)
+                Section("Промежуточные SSH-серверы") {
+                    Toggle("Через VPS или другой SSH-сервер", isOn: $viaJump)
+                        .accessibilityIdentifier("ssh-via-jump")
                     if viaJump {
-                        Text("Адрес назначения определяется с промежуточного сервера. Для локального порта на нём можно указать, например, 127.0.0.1:2200.")
+                        Text("Первый переход должен быть доступен с этого устройства. Например, маршрут может идти через vps.example.com:22 к цели 10.0.0.15:22. Укажите SSH-порт, пользователя и способ входа именно на VPS.")
                             .font(.footnote).foregroundStyle(.secondary)
-                        TextField("Адрес перехода", text: $jumpHost).serverTextInput()
-                        TextField("Порт перехода", text: $jumpPort).serverNumberInput()
-                        TextField("Пользователь перехода", text: $jumpUsername).serverTextInput()
+                        TextField("IP или DNS-имя первого перехода", text: $jumpHost).serverTextInput()
+                            .accessibilityIdentifier("ssh-first-hop-host")
+                        TextField("SSH-порт первого перехода", text: $jumpPort).serverNumberInput()
+                            .accessibilityIdentifier("ssh-first-hop-port")
+                        TextField("SSH-пользователь первого перехода", text: $jumpUsername).serverTextInput()
+                            .accessibilityIdentifier("ssh-first-hop-user")
                         Picker("Вход на переходе", selection: $jumpAuth) {
                             ForEach(SSHAuthKind.allCases) { kind in Text(kind.rawValue).tag(kind) }
                         }
@@ -263,7 +259,6 @@ struct AddServerView: View {
                 jumpPassword = ""
                 jumpKeyPassphrase = ""
                 additionalHops.removeAll()
-                showReverseTunnelHelp = false
             }
         }
         .onChange(of: targetKeySource) { _, source in
@@ -274,8 +269,26 @@ struct AddServerView: View {
         }
     }
 
-    private var additionalRoute: some View {
-        Section("SSH-маршрут") {
+    private var targetSection: some View {
+        Section("Конечный сервер") {
+            TextField("Название", text: $name)
+            TextField("IP или DNS-имя цели", text: $host).serverTextInput()
+                .accessibilityIdentifier("ssh-target-host")
+            TextField("SSH-порт цели", text: $port).serverNumberInput()
+                .accessibilityIdentifier("ssh-target-port")
+            TextField("SSH-пользователь цели", text: $username).serverTextInput()
+                .accessibilityIdentifier("ssh-target-user")
+            Text(viaJump
+                ? "Укажите IP или DNS-имя цели, видимое с последнего перехода. Порт и SSH-логин относятся к конечной машине."
+                : "Для прямого подключения укажите IP или DNS-имя, доступное с этого устройства. Например, server.example.com, порт 22. Введите SSH-логин этого сервера.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var additionalRoute: some View {
+        Section("Следующие переходы") {
+            Text("Каждый следующий узел должен быть доступен с предыдущего. Укажите собственные SSH-реквизиты каждого узла.")
+                .font(.footnote).foregroundStyle(.secondary)
             ForEach($additionalHops) { $hop in
                 if let index = additionalHops.firstIndex(where: { $0.id == hop.id }) {
                     let id = hop.id
@@ -287,14 +300,15 @@ struct AddServerView: View {
             }
             Button("Добавить переход") { additionalHops.append(SSHAdditionalHopDraft()) }
                 .disabled(additionalHops.count >= SSHServer.maximumHops - 1)
-            Button("Цель за обратным туннелем") {
-                host = "127.0.0.1"
-                port = ""
-                showReverseTunnelHelp = true
-            }
-            if showReverseTunnelHelp {
-                Text("В разделе подключения укажите порт уже настроенного туннеля на последнем узле.")
-                    .font(.footnote).foregroundStyle(.secondary)
+        }
+        Section("Обратный туннель") {
+            Text("Если туннель уже работает, адрес цели — 127.0.0.1 на последнем переходе. Для -R 2222:localhost:22 введите 2222 в SSH-порт цели. SSH-порт VPS остаётся своим, обычно 22. Логин цели относится к домашнему серверу.")
+                .font(.footnote).foregroundStyle(.secondary)
+            Button("Подставить адрес цели 127.0.0.1") {
+                if host.trimmingCharacters(in: .whitespacesAndNewlines) != "127.0.0.1" {
+                    host = "127.0.0.1"
+                    port = ""
+                }
             }
         }
     }
@@ -415,9 +429,9 @@ private struct SSHAdditionalHopEditor: View {
     var body: some View {
         DisclosureGroup(draft.host.isEmpty ? "Переход \(number)" : "Переход \(number) · \(draft.host)",
                         isExpanded: $expanded) {
-            TextField("Адрес узла", text: $draft.host).serverTextInput()
-            TextField("Порт SSH", text: $draft.port).serverNumberInput()
-            TextField("Пользователь SSH", text: $draft.username).serverTextInput()
+            TextField("IP или DNS-имя перехода", text: $draft.host).serverTextInput()
+            TextField("SSH-порт перехода", text: $draft.port).serverNumberInput()
+            TextField("SSH-пользователь перехода", text: $draft.username).serverTextInput()
             Picker("Способ входа", selection: $draft.auth) {
                 ForEach(SSHAuthKind.allCases) { kind in Text(kind.rawValue).tag(kind) }
             }

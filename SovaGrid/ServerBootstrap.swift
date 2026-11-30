@@ -19,8 +19,8 @@ struct FirstInstallJob {
 /// Fixed systemd job survives an app background transition. All status reads are read-only.
 enum SovaGridFirstInstall {
     static let version = "1.4.1"
-    static let sourceSHA256 = "5c5e1e604daffae10973fe119fee95884765017c196048bda50f7800cc379e74"
-    static let manifestSHA256 = "29457a8efb1a9ea58adc56acfc33883fced95308c599559bb203ac64e3169372"
+    static let sourceSHA256 = "56e259883134f70ce7813cc8cb732e77ed7cd81deac6b7dcda5d113cd05c6a0c"
+    static let manifestSHA256 = "8576ddc2ac072e2b90c44bd57b86a2a9917e4d6b88470826e96e3304b2ad3618"
     private static let releasesURL = "https://github.com/sovagrid/sovagrid-blueprint/releases"
     static let releasePageURL = "\(releasesURL)/tag/server-v\(version)"
     private static let archiveURL = "\(releasesURL)/download/server-v\(version)/SovaGrid-server-source.tar.gz"

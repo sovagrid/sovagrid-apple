@@ -22,7 +22,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Confirm the tested installer is the reviewed native source
-        run: test "$(git hash-object SovaGrid/ServerBootstrap.swift)" = c2765200d136ac9b26ed2d6ec796a331ef518f04
+        run: test "$(git hash-object SovaGrid/ServerBootstrap.swift)" = a0c8a7ed0e60f69220e22a8cc84a779b08279754
       - name: Compile and export exact Apple SSH commands
         run: |
           umask 077

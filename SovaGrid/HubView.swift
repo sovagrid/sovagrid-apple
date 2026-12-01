@@ -7,6 +7,8 @@ struct HubView: View {
     @EnvironmentObject private var hub: HubStore
     @Environment(\.scenePhase) private var scenePhase
     @State private var password = ""
+    @State private var mfaCode = ""
+    @State private var mfaMethod: HubMfaMethod = .totp
     @State private var expandedHistories: Set<String> = []
 
     var body: some View {
@@ -14,6 +16,8 @@ struct HubView: View {
             Group {
                 if hub.loggedIn {
                     serverList
+                } else if hub.loginChallenge != nil {
+                    challengeForm
                 } else {
                     loginForm
                 }
@@ -32,12 +36,60 @@ struct HubView: View {
                 Text(hub.errorMessage ?? "")
             }
         }
-        .onDisappear { password = "" }
+        .onDisappear { clearLoginInput(); hub.cancelPendingLogin() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { password = "" }
+            if phase == .background { clearLoginInput(); hub.cancelPendingLogin() }
         }
+        .onChange(of: hub.baseAddress) { _, _ in clearLoginInput(); hub.cancelPendingLogin() }
+        .onChange(of: hub.username) { _, _ in clearLoginInput(); hub.cancelPendingLogin() }
+        .onChange(of: hub.loginChallenge?.id) { _, _ in mfaCode = ""; mfaMethod = .totp }
+        .onChange(of: mfaMethod) { _, _ in mfaCode = "" }
         .onChange(of: hub.loggedIn) { _, loggedIn in
             if !loggedIn { expandedHistories = [] }
+        }
+    }
+
+    private func clearLoginInput() {
+        password = ""
+        mfaCode = ""
+    }
+
+    private var challengeForm: some View {
+        Form {
+            Section {
+                Text(hub.username).foregroundStyle(.secondary)
+                Picker("Способ", selection: $mfaMethod) {
+                    ForEach(HubMfaMethod.allCases) { method in Text(method.title).tag(method) }
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("hub-mfa-method")
+                .disabled(hub.busy)
+                if mfaMethod == .totp {
+                    TextField(mfaMethod.codeLabel, text: $mfaCode)
+                        .serverTextInput()
+                        .serverNumberInput()
+                        .textContentType(.oneTimeCode)
+                        .disabled(hub.busy)
+                } else {
+                    SecureField(mfaMethod.codeLabel, text: $mfaCode)
+                        .serverTextInput()
+                        .disabled(hub.busy)
+                }
+                Button(hub.busy ? "Проверяем…" : "Подтвердить") {
+                    let code = mfaCode
+                    mfaCode = ""
+                    Task { await hub.completeLoginChallenge(method: mfaMethod, code: code) }
+                }
+                .disabled(hub.busy || !mfaMethod.accepts(mfaCode.trimmingCharacters(in: .whitespacesAndNewlines)))
+                Button("Вернуться к входу") {
+                    clearLoginInput()
+                    hub.cancelPendingLogin()
+                }
+            } header: {
+                Text("Подтверждение входа")
+            } footer: {
+                Text("Введите код из приложения-аутентификатора или один из сохранённых резервных кодов.")
+            }
         }
     }
 

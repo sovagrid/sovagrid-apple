@@ -106,14 +106,17 @@ final class HubStore: ObservableObject {
     @Published private(set) var loggedIn = KeychainStore.string(for: "hub.session") != nil
     @Published var busy = false
     @Published var errorMessage: String?
+    @Published private(set) var loginChallenge: HubLoginChallenge?
     private var authEpoch = UUID()
     private var activeRefreshEpoch: UUID?
+    private var challengeContext: (address: String, username: String, epoch: UUID)?
+    private var loginRequest: Task<Data, Error>?
 
     private let client: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 15
         config.timeoutIntervalForResource = 30
-        return URLSession(configuration: config)
+        return URLSession(configuration: config, delegate: HubRedirectPolicy(), delegateQueue: nil)
     }()
 
     private func url(_ path: String) throws -> URL {
@@ -583,8 +586,11 @@ final class HubStore: ObservableObject {
     }
 
     func login(password: String) async {
+        loginRequest?.cancel()
         let epoch = UUID()
         authEpoch = epoch
+        loginChallenge = nil
+        challengeContext = nil
         let enteredUser = username
         let enteredAddress = baseAddress
         busy = true
@@ -595,30 +601,105 @@ final class HubStore: ObservableObject {
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: ["username": enteredUser, "password": password])
-            let reply = try decodeSession(await send(request))
+            let data = try await sendLogin(request, epoch: epoch)
+            let reply = try JSONDecoder().decode(HubAuthenticationReply.self, from: data)
             guard authEpoch == epoch else { return }
             guard username == enteredUser, baseAddress == enteredAddress else { throw HubError.invalidSessionReply }
-            guard let token = reply.token, !token.isEmpty else { throw HubError.invalidSessionReply }
-            let current = reply.identity(fallbackUsername: enteredUser)
-            do {
-                try KeychainStore.set(token, for: "hub.session")
-                try KeychainStore.set(try current.sessionBinding(), for: "hub.session.identity")
-            } catch {
-                clearSession()
-                errorMessage = error.localizedDescription
-                return
+            switch reply {
+            case .challenge(let challenge):
+                challengeContext = (enteredAddress, enteredUser, epoch)
+                loginChallenge = challenge
+            case .session(let session):
+                try await finishLogin(session, address: enteredAddress, username: enteredUser, epoch: epoch)
             }
-            UserDefaults.standard.set(enteredAddress, forKey: "sovagrid.hub.url")
-            UserDefaults.standard.set(enteredUser, forKey: "sovagrid.hub.user")
-            loggedIn = true
-            identity = current
-            await refresh()
         } catch {
             guard authEpoch == epoch else { return }
             if invalidatesSession(error) { clearSession() }
             if case HubError.unauthorized = error { errorMessage = "Неверный логин или пароль." }
             else { errorMessage = error.localizedDescription }
         }
+    }
+
+    func completeLoginChallenge(method: HubMfaMethod, code: String) async {
+        guard !busy, let challenge = loginChallenge, let context = challengeContext,
+              context.epoch == authEpoch else { return }
+        guard context.address == baseAddress, context.username == username else {
+            cancelPendingLogin()
+            return
+        }
+        let code = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard method.accepts(code) else {
+            errorMessage = method == .totp ? "Введите 6 цифр из приложения." : "Введите один резервный код."
+            return
+        }
+        busy = true
+        errorMessage = nil
+        defer { if context.epoch == authEpoch { busy = false } }
+        do {
+            var request = URLRequest(url: try url("api/v1/session/challenge"))
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: [
+                "id": challenge.id, "method": method.rawValue, "code": code,
+            ])
+            let data = try await sendLogin(request, epoch: context.epoch)
+            guard context.epoch == authEpoch, loginChallenge?.id == challenge.id else { return }
+            guard context.address == baseAddress, context.username == username else {
+                cancelPendingLogin()
+                return
+            }
+            let reply = try JSONDecoder().decode(HubAuthenticationReply.self, from: data)
+            guard case .session(let session) = reply else { throw HubError.invalidSessionReply }
+            try await finishLogin(session, address: context.address, username: context.username, epoch: context.epoch)
+        } catch {
+            guard context.epoch == authEpoch else { return }
+            if case HubError.unauthorized = error {
+                errorMessage = "Проверьте код. Если время входа истекло, вернитесь и начните заново."
+            } else if case HubError.server(429, _) = error {
+                errorMessage = "Слишком много попыток. Подождите и попробуйте снова."
+            } else {
+                errorMessage = "Не удалось проверить код. Попробуйте ещё раз."
+            }
+        }
+    }
+
+    func cancelPendingLogin() {
+        guard !loggedIn else { return }
+        loginRequest?.cancel()
+        loginRequest = nil
+        authEpoch = UUID()
+        challengeContext = nil
+        loginChallenge = nil
+        busy = false
+        errorMessage = nil
+    }
+
+    private func sendLogin(_ request: URLRequest, epoch: UUID) async throws -> Data {
+        let task = Task { try await send(request) }
+        loginRequest = task
+        defer { if authEpoch == epoch { loginRequest = nil } }
+        return try await task.value
+    }
+
+    private func finishLogin(_ reply: HubSessionReply, address: String, username: String, epoch: UUID) async throws {
+        guard authEpoch == epoch else { return }
+        guard let token = reply.token, !token.isEmpty else { throw HubError.invalidSessionReply }
+        let current = reply.identity(fallbackUsername: username)
+        do {
+            try KeychainStore.set(token, for: "hub.session")
+            try KeychainStore.set(try current.sessionBinding(), for: "hub.session.identity")
+        } catch {
+            clearSession()
+            errorMessage = error.localizedDescription
+            return
+        }
+        loginChallenge = nil
+        challengeContext = nil
+        UserDefaults.standard.set(address, forKey: "sovagrid.hub.url")
+        UserDefaults.standard.set(username, forKey: "sovagrid.hub.user")
+        loggedIn = true
+        identity = current
+        await refresh()
     }
 
     func refresh() async {
@@ -751,8 +832,12 @@ final class HubStore: ObservableObject {
     }
 
     private func clearSession() {
+        loginRequest?.cancel()
+        loginRequest = nil
         authEpoch = UUID()
         activeRefreshEpoch = nil
+        loginChallenge = nil
+        challengeContext = nil
         KeychainStore.remove("hub.session")
         KeychainStore.remove("hub.session.identity")
         identity = nil
